@@ -484,7 +484,6 @@ class MainActivity : ComponentActivity() {
                         motionAvailable = motionSensor.available,
                         onMotionChange = { scope.launch { settingsStore.saveMotion(it) } },
                         onQuit = {
-                            openPanel = null
                             stopGamepad()
                         },
                         modifier = Modifier
@@ -561,6 +560,8 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
 
     private fun stopGamepad() {
+        releaseControls()
+        service?.disconnect()
         runCatching { unbindService(connection) }
         service = null
         stopService(Intent(this, HidGamepadService::class.java))

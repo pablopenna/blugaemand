@@ -68,7 +68,9 @@ class HidGamepadService : Service() {
     private var sendJob: Job? = null
 
     private var bluetoothAdapter: BluetoothAdapter? = null
+    @Volatile
     private var hidDevice: BluetoothHidDevice? = null
+    @Volatile
     private var connectedHost: BluetoothDevice? = null
 
     /** Latest state the UI has produced. Read by the send loop, written by the touch handler. */
@@ -147,7 +149,14 @@ class HidGamepadService : Service() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundCompat()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        releaseProfile()
+        stopForegroundCompat()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -155,6 +164,7 @@ class HidGamepadService : Service() {
         sendJob?.cancel()
         scope.cancel()
         releaseProfile()
+        stopForegroundCompat()
         reportExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -189,9 +199,18 @@ class HidGamepadService : Service() {
     }
 
     @SuppressLint("MissingPermission") // Guarded by withBluetoothPermission.
-    fun disconnect() = withBluetoothPermission(Unit) {
-        connectedHost?.let { hidDevice?.disconnect(it) }
-        Unit
+    fun disconnect() {
+        desiredState = GamepadState.NEUTRAL
+        stopSendLoop()
+        val device = hidDevice ?: return
+        val host = connectedHost ?: return
+        connectedHost = null
+        withBluetoothPermission(Unit) {
+            runCatching {
+                device.sendReport(host, profile.reportId, profile.encode(GamepadState.NEUTRAL))
+            }
+            runCatching { device.disconnect(host) }
+        }
     }
 
     /** Re-runs setup after the user grants permission or switches Bluetooth on. */
@@ -242,6 +261,7 @@ class HidGamepadService : Service() {
             if (profileId != BluetoothProfile.HID_DEVICE) return
             hidDevice = null
             connectedHost = null
+            desiredState = GamepadState.NEUTRAL
             stopSendLoop()
             _status.value = HidStatus.Idle
         }
@@ -271,14 +291,24 @@ class HidGamepadService : Service() {
     }
 
     @SuppressLint("MissingPermission") // Guarded by withBluetoothPermission.
-    private fun releaseProfile() = withBluetoothPermission(Unit) {
+    private fun releaseProfile() {
+        desiredState = GamepadState.NEUTRAL
         stopSendLoop()
-        hidDevice?.let { device ->
+        val device = hidDevice
+        val host = connectedHost
+        hidDevice = null
+        connectedHost = null
+        if (device == null) return
+        withBluetoothPermission(Unit) {
+            if (host != null) {
+                runCatching {
+                    device.sendReport(host, profile.reportId, profile.encode(GamepadState.NEUTRAL))
+                }
+                runCatching { device.disconnect(host) }
+            }
             runCatching { device.unregisterApp() }
             bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, device)
         }
-        hidDevice = null
-        connectedHost = null
     }
 
     private val hidCallback = object : BluetoothHidDevice.Callback() {
@@ -289,6 +319,7 @@ class HidGamepadService : Service() {
                 _status.value = HidStatus.Advertising
             } else {
                 connectedHost = null
+                desiredState = GamepadState.NEUTRAL
                 stopSendLoop()
                 _status.value = HidStatus.Idle
             }
@@ -310,6 +341,7 @@ class HidGamepadService : Service() {
 
                 else -> {
                     connectedHost = null
+                    desiredState = GamepadState.NEUTRAL
                     stopSendLoop()
                     _status.value =
                         if (hidDevice != null) HidStatus.Advertising else HidStatus.Idle
@@ -353,6 +385,7 @@ class HidGamepadService : Service() {
         override fun onVirtualCableUnplug(device: BluetoothDevice?) {
             Log.i(TAG, "Host unplugged the virtual cable")
             connectedHost = null
+            desiredState = GamepadState.NEUTRAL
             stopSendLoop()
             _status.value = HidStatus.Advertising
         }
@@ -537,6 +570,12 @@ class HidGamepadService : Service() {
             Log.w(TAG, "Cannot run as a foreground service without a Bluetooth permission", e)
             _status.value = HidStatus.PermissionRequired
         }
+    }
+
+    private fun stopForegroundCompat() {
+        if (!isForeground) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        isForeground = false
     }
 
     companion object {

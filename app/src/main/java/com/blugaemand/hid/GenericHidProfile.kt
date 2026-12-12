@@ -9,7 +9,7 @@ package com.blugaemand.hid
  * handful of games that speak only XInput will not see it. Everything that reads DirectInput or
  * raw HID (Steam, emulators, most engines) works.
  *
- * Report ID 1, nine bytes:
+ * Unnumbered report (Report ID 0), nine bytes:
  *
  * ```
  * byte 0   left stick X    0..255, centred at 128
@@ -43,7 +43,7 @@ object GenericHidProfile : GamepadProfile {
      */
     override val subclass: Byte = 0x08
 
-    override val reportId: Int = 1
+    override val reportId: Int = 0
 
     /** Number of bytes [encode] produces. */
     const val REPORT_SIZE = 9
@@ -74,7 +74,6 @@ object GenericHidProfile : GamepadProfile {
         0x05.b, 0x01.b, //  Usage Page (Generic Desktop)
         0x09.b, 0x05.b, //  Usage (Gamepad)
         0xA1.b, 0x01.b, //  Collection (Application)
-        0x85.b, 0x01.b, //    Report ID (1)
         0xA1.b, 0x00.b, //    Collection (Physical)
 
         //  Four stick axes, one byte each, centred at 128.

@@ -1,6 +1,7 @@
 package com.blugaemand.hid
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,6 +19,11 @@ class GenericHidProfileTest {
     @Test
     fun `report is nine bytes`() {
         assertEquals(GenericHidProfile.REPORT_SIZE, encode(GamepadState.NEUTRAL).size)
+    }
+
+    @Test
+    fun `profile uses unnumbered report ID 0`() {
+        assertEquals(0, GenericHidProfile.reportId)
     }
 
     @Test
@@ -157,6 +163,7 @@ class GenericHidProfileTest {
         // If this terminates exactly at the end, the item stream is structurally sound.
         var i = 0
         var reportBits = 0
+        var hasReportId = false
         while (i < d.size) {
             val prefix = d[i]
             val size = when (prefix and 0x03) {
@@ -165,11 +172,13 @@ class GenericHidProfileTest {
                 2 -> 2
                 else -> 4
             }
+            if (prefix and 0xFC == 0x84) hasReportId = true
             // Input (Data/Const) items are tag 0x80 on the Main type; total their declared bits.
             if (prefix and 0xFC == 0x80) reportBits += currentReportBits(d, i)
             i += 1 + size
         }
         assertEquals("item boundaries must land exactly on the end of the descriptor", d.size, i)
+        assertFalse("descriptor must not declare a Report ID when reportId is 0", hasReportId)
 
         // Nine bytes of payload, matching what encode() produces.
         assertEquals(GenericHidProfile.REPORT_SIZE * 8, reportBits)
